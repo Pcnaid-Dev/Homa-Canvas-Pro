@@ -1,0 +1,8 @@
+{
+  "name": "Home Canvas Pro",
+  "description": "An AI-powered design tool to visualize products in your own space.",
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "prompt": ""
+}
