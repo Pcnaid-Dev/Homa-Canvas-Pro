@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
 */
 
-// Fix: Add node types to resolve TypeScript error for process.cwd()
-/// <reference types="node" />
+// FIX: Removed the `<reference types="node" />` directive. It was causing a "Cannot find type definition"
+// error and was likely a workaround for `process.cwd()`, which is no longer in use.
 
 import path from 'path';
 // Fix: Explicitly import `process` to resolve type errors with `process.cwd()`.

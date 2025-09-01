@@ -21,7 +21,7 @@ const CloseIcon = () => (
 
 const PropertiesModal: React.FC<PropertiesModalProps> = ({ product, placement, onClose, onUpdate, onCommit }) => {
     
-    const handleNumericChange = (field: 'scale' | 'rotation', value: string) => {
+    const handleNumericChange = (field: keyof PlacedProduct['placement'], value: string) => {
         const numericValue = parseFloat(value);
         if (!isNaN(numericValue)) {
             onUpdate({ [field]: numericValue });
@@ -71,21 +71,63 @@ const PropertiesModal: React.FC<PropertiesModalProps> = ({ product, placement, o
                     
                     <div className="border-t border-zinc-200 pt-4 mt-4">
                         <h3 className="font-semibold text-zinc-800 mb-2">Transform</h3>
-                        <div className="space-y-4 text-sm">
+                        <div className="grid grid-cols-2 gap-4 text-sm">
+                             <div>
+                                <label htmlFor="x-input" className="text-zinc-500">X Position (%)</label>
+                                <input 
+                                    id="x-input"
+                                    type="number"
+                                    step="0.1"
+                                    value={placement.xPercent.toFixed(1)}
+                                    onChange={(e) => handleNumericChange('xPercent', e.target.value)}
+                                    className="w-full p-2 border border-zinc-300 rounded-lg mt-1"
+                                />
+                            </div>
                             <div>
-                                <label htmlFor="scale-input" className="text-zinc-500">Scale</label>
+                                <label htmlFor="y-input" className="text-zinc-500">Y Position (%)</label>
+                                <input 
+                                    id="y-input"
+                                    type="number"
+                                    step="0.1"
+                                    value={placement.yPercent.toFixed(1)}
+                                    onChange={(e) => handleNumericChange('yPercent', e.target.value)}
+                                    className="w-full p-2 border border-zinc-300 rounded-lg mt-1"
+                                />
+                            </div>
+                        </div>
+                        <div className="space-y-4 text-sm mt-4">
+                             <div>
+                                <label htmlFor="scale-input" className="text-zinc-500 flex justify-between">
+                                    <span>Scale</span>
+                                    <input
+                                        type="number"
+                                        step="0.01"
+                                        value={placement.scale.toFixed(2)}
+                                        onChange={(e) => handleNumericChange('scale', e.target.value)}
+                                        className="w-20 p-1 border border-zinc-300 rounded"
+                                    />
+                                </label>
                                 <input 
                                     id="scale-input"
                                     type="range" 
                                     min="0.1"
                                     max="3"
-                                    step="0.05"
+                                    step="0.01"
                                     value={placement.scale} 
                                     onChange={(e) => handleNumericChange('scale', e.target.value)}
                                     className="w-full h-2 bg-zinc-200 rounded-lg appearance-none cursor-pointer mt-1" />
                             </div>
                             <div>
-                                <label htmlFor="rotation-input" className="text-zinc-500">Rotation</label>
+                                <label htmlFor="rotation-input" className="text-zinc-500 flex justify-between">
+                                    <span>Rotation (&deg;)</span>
+                                     <input
+                                        type="number"
+                                        step="1"
+                                        value={Math.round(placement.rotation)}
+                                        onChange={(e) => handleNumericChange('rotation', e.target.value)}
+                                        className="w-20 p-1 border border-zinc-300 rounded"
+                                    />
+                                </label>
                                 <div className="relative">
                                      <input 
                                         id="rotation-input"

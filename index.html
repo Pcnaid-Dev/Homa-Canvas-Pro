@@ -36,12 +36,75 @@ body {
     overscroll-behavior: none;
 }
 
-/* New Product Outline Effect */
-.product-outline {
-    filter: drop-shadow(0 0 3px white) drop-shadow(0 0 6px white);
+/* Updated hover effect */
+.product-wrapper .product-image {
     transition: filter 0.2s ease-in-out;
 }
+.product-wrapper:hover .product-image {
+    filter: drop-shadow(0 0 5px rgba(0, 61, 165, 0.7));
+}
 
+/* Selection Box and Handles */
+.selection-box {
+    position: absolute;
+    inset: -4px;
+    border: 2px solid #003da5;
+    pointer-events: none;
+    box-sizing: content-box;
+}
+
+.resize-handle {
+    position: absolute;
+    bottom: -8px;
+    right: -8px;
+    width: 16px;
+    height: 16px;
+    background-color: white;
+    border: 2px solid #003da5;
+    border-radius: 2px;
+    cursor: se-resize;
+    pointer-events: all;
+    z-index: 10;
+}
+
+.rotation-handle-wrapper {
+    position: absolute;
+    top: -30px; /* line height + handle height/2 */
+    left: 50%;
+    transform: translateX(-50%);
+    width: 20px;
+    height: 30px;
+    pointer-events: none;
+    z-index: 10;
+}
+
+.rotation-handle-line {
+    width: 2px;
+    height: 20px;
+    background-color: #003da5;
+    margin: 0 auto;
+}
+
+.rotation-handle {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background-color: white;
+    border: 2px solid #003da5;
+    cursor: grab;
+    pointer-events: all;
+    margin: 0 auto;
+}
+.rotation-handle:active {
+    cursor: grabbing;
+}
+
+/* Dragging visual feedback */
+.product-wrapper.dragging {
+    opacity: 0.7;
+    filter: drop-shadow(0 10px 15px rgba(0,0,0,0.3));
+    z-index: 1000;
+}
 
 /* New Chat Popover Styles */
 .chat-popover {

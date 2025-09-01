@@ -16,7 +16,6 @@ import EditAssetModal from './components/EditAssetModal';
 import Chat from './components/Chat';
 import ShoppingList from './components/ShoppingList';
 import LoadProjectModal from './components/LoadProjectModal';
-import PlacementGhost from './components/PlacementGhost';
 import GenerateProductModal from './components/GenerateProductModal';
 import Footer from './components/Footer';
 import TutorialOverlay from './components/TutorialOverlay';
@@ -24,6 +23,7 @@ import ProductSelectorModal from './components/ProductSelectorModal';
 import PropertiesModal from './components/PropertiesModal';
 import HistoryModal from './components/HistoryModal';
 import { removeBackground, categorizeProduct, getSuggestions, editProductAsset, generateShoppingList, generateProductFromPrompt, removeBackgroundWithPoint, getPlacementForProduct } from './services/geminiService';
+import { getAllProjects, saveProject, deleteProject } from './services/dbService';
 
 
 const simpleUUID = () => "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, c => {
@@ -109,33 +109,15 @@ const App: React.FC = () => {
 
     const [productForSelection, setProductForSelection] = useState<{file: File, image: StoredImage} | null>(null);
     
-    // State for new hover interactions
-    const [hoveredInstanceId, setHoveredInstanceId] = useState<string | null>(null);
-    const [showPropertiesButtonId, setShowPropertiesButtonId] = useState<string | null>(null);
+    // State for new interactions
+    const [selectedInstanceId, setSelectedInstanceId] = useState<string | null>(null);
+    const [draggingInstanceId, setDraggingInstanceId] = useState<string | null>(null);
     const [editingPropertiesInstanceId, setEditingPropertiesInstanceId] = useState<string | null>(null);
-    const hoverTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-    const propertiesButtonTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-    
+
     // State for new history modal
     const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
     
-    useEffect(() => {
-        try {
-            const savedProjects = localStorage.getItem('homeCanvasProProjects');
-            if (savedProjects) {
-                const parsedProjects: Project[] = JSON.parse(savedProjects);
-                parsedProjects.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-                setProjects(parsedProjects);
-                if (parsedProjects.length > 0) {
-                    loadProjectIntoState(parsedProjects[0]);
-                }
-            }
-        } catch (e) {
-            console.error("Failed to load projects from local storage:", e);
-        }
-    }, []);
-    
-    const loadProjectIntoState = (projectToLoad: Project) => {
+    const loadProjectIntoState = useCallback((projectToLoad: Project) => {
         setProject(projectToLoad);
         const projectHistory = [projectToLoad]; 
         setHistory(projectHistory);
@@ -150,14 +132,32 @@ const App: React.FC = () => {
         if (!hasSeenTutorial) {
             setShowTutorial(true);
         }
-    };
+    }, []);
+
+    useEffect(() => {
+        const loadProjects = async () => {
+            try {
+                const savedProjects = await getAllProjects();
+                savedProjects.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+                setProjects(savedProjects);
+                if (savedProjects.length > 0) {
+                    loadProjectIntoState(savedProjects[0]);
+                }
+            } catch (e) {
+                console.error("Failed to load projects from IndexedDB:", e);
+                setError("Could not load projects. Your browser may not support IndexedDB or it might be disabled.");
+            }
+        };
+        loadProjects();
+    }, [loadProjectIntoState]);
+    
     
     const dismissTutorial = () => {
         setShowTutorial(false);
         localStorage.setItem('hasSeenTutorial', 'true');
     }
 
-    const commitChange = useCallback((newProjectState: Project, fromHistory: boolean = false) => {
+    const commitChange = useCallback(async (newProjectState: Project, fromHistory: boolean = false) => {
         const historyId = simpleUUID();
         const logEntry = createLogEntry(project, newProjectState, historyId);
         
@@ -186,15 +186,15 @@ const App: React.FC = () => {
                 updatedProjects = [updatedProject, ...prevProjects];
             }
             updatedProjects.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-
-            try {
-                localStorage.setItem('homeCanvasProProjects', JSON.stringify(updatedProjects));
-            } catch (e) {
-                console.error("Failed to save projects to local storage:", e);
-                setError("Could not save project. Your browser storage might be full.");
-            }
             return updatedProjects;
         });
+
+        try {
+            await saveProject(updatedProject);
+        } catch (e) {
+            console.error("Failed to save project to IndexedDB:", e);
+            setError("Could not save project. There was an issue with the database.");
+        }
     }, [project, history, historyIndex]);
 
     const handleUndo = useCallback(() => {
@@ -302,6 +302,29 @@ const App: React.FC = () => {
         }
     };
 
+    const handleDeleteProject = useCallback(async (projectIdToDelete: string) => {
+        if (!window.confirm("Are you sure you want to permanently delete this project?")) return;
+    
+        try {
+            await deleteProject(projectIdToDelete);
+            
+            const remainingProjects = projects.filter(p => p.id !== projectIdToDelete);
+            setProjects(remainingProjects);
+    
+            if (project?.id === projectIdToDelete) {
+                if (remainingProjects.length > 0) {
+                    loadProjectIntoState(remainingProjects[0]);
+                } else {
+                    setProject(null);
+                }
+            }
+            setIsLoadProjectModalOpen(false);
+        } catch (e) {
+            console.error("Failed to delete project:", e);
+            setError("Could not delete the project. Please try again.");
+        }
+    }, [projects, project, loadProjectIntoState]);
+
     const handleUpdatePlacement = useCallback((instanceId: string, updates: Partial<PlacedProduct['placement']>) => {
         if (!project) return;
         const updatedPlacedProducts = project.placedProducts.map(p => {
@@ -323,6 +346,7 @@ const App: React.FC = () => {
     const handleStartProductDrag = useCallback((instanceId: string, e: React.MouseEvent<HTMLDivElement>) => {
         e.preventDefault();
         e.stopPropagation();
+        setDraggingInstanceId(instanceId);
         const canvasContainer = e.currentTarget.closest('.canvas-container');
         if (!canvasContainer) return;
     
@@ -349,6 +373,7 @@ const App: React.FC = () => {
         };
     
         const handleMouseUp = () => {
+            setDraggingInstanceId(null);
             document.removeEventListener('mousemove', handleMouseMove);
             document.removeEventListener('mouseup', handleMouseUp);
             handleCommitPlacementUpdate();
@@ -358,6 +383,77 @@ const App: React.FC = () => {
         document.addEventListener('mouseup', handleMouseUp);
     }, [project, handleUpdatePlacement, handleCommitPlacementUpdate]);
 
+    const handleStartRotate = useCallback((instanceId: string, e: React.MouseEvent<HTMLDivElement>) => {
+        e.preventDefault();
+        e.stopPropagation();
+
+        const productToRotate = project?.placedProducts.find(p => p.instanceId === instanceId);
+        const canvas = canvasRef.current;
+        if (!productToRotate || !canvas) return;
+        
+        const productElement = e.currentTarget.closest('.product-wrapper') as HTMLElement;
+        if (!productElement) return;
+
+        const productRect = productElement.getBoundingClientRect();
+        const centerX = productRect.left + productRect.width / 2;
+        const centerY = productRect.top + productRect.height / 2;
+
+        const startAngleRad = Math.atan2(e.clientY - centerY, e.clientX - centerX);
+        const startRotation = productToRotate.placement.rotation;
+
+        const handleMouseMove = (moveEvent: MouseEvent) => {
+            const currentAngleRad = Math.atan2(moveEvent.clientY - centerY, moveEvent.clientX - centerX);
+            const angleDiffDeg = (currentAngleRad - startAngleRad) * (180 / Math.PI);
+            let newRotation = startRotation + angleDiffDeg;
+            
+            handleUpdatePlacement(instanceId, { rotation: newRotation });
+        };
+
+        const handleMouseUp = () => {
+            document.removeEventListener('mousemove', handleMouseMove);
+            document.removeEventListener('mouseup', handleMouseUp);
+            handleCommitPlacementUpdate();
+        };
+
+        document.addEventListener('mousemove', handleMouseMove);
+        document.addEventListener('mouseup', handleMouseUp);
+    }, [project, handleUpdatePlacement, handleCommitPlacementUpdate]);
+    
+    const handleStartResize = useCallback((instanceId: string, e: React.MouseEvent<HTMLDivElement>) => {
+        e.preventDefault();
+        e.stopPropagation();
+
+        const productToResize = project?.placedProducts.find(p => p.instanceId === instanceId);
+        const canvas = canvasRef.current;
+        if (!productToResize || !canvas) return;
+
+        const productElement = e.currentTarget.closest('.product-wrapper') as HTMLElement;
+        if (!productElement) return;
+
+        const productRect = productElement.getBoundingClientRect();
+        const centerX = productRect.left + productRect.width / 2;
+        const centerY = productRect.top + productRect.height / 2;
+
+        const startDist = Math.hypot(e.clientX - centerX, e.clientY - centerY);
+        const startScale = productToResize.placement.scale;
+
+        const handleMouseMove = (moveEvent: MouseEvent) => {
+            const currentDist = Math.hypot(moveEvent.clientX - centerX, moveEvent.clientY - centerY);
+            const scaleRatio = currentDist / startDist;
+            const newScale = Math.max(0.1, startScale * scaleRatio); // Prevent scale from becoming zero or negative
+
+            handleUpdatePlacement(instanceId, { scale: newScale });
+        };
+
+        const handleMouseUp = () => {
+            document.removeEventListener('mousemove', handleMouseMove);
+            document.removeEventListener('mouseup', handleMouseUp);
+            handleCommitPlacementUpdate();
+        };
+
+        document.addEventListener('mousemove', handleMouseMove);
+        document.addEventListener('mouseup', handleMouseUp);
+    }, [project, handleUpdatePlacement, handleCommitPlacementUpdate]);
 
     const handleSaveEditedProduct = useCallback(async (productId: string, prompt: string, imageToEdit: StoredImage) => {
         if (!project) return;
@@ -438,14 +534,16 @@ const App: React.FC = () => {
                 historyLog: [],
                 userContext: {}
             };
+            await saveProject(newProject);
             setProjects(prev => [newProject, ...prev]);
             loadProjectIntoState(newProject);
         } catch (e) {
-            setError('Could not process scene image.');
+            setError('Could not process scene image or save new project.');
+            console.error(e);
         } finally {
             setIsLoading(false);
         }
-    }, []);
+    }, [loadProjectIntoState]);
 
     const addProductToProject = useCallback((newProduct: ProductAsset) => {
         if (!project) return;
@@ -706,28 +804,7 @@ const App: React.FC = () => {
         commitChange({ ...project, userContext: newContext });
     }, [project, commitChange]);
 
-    // Handlers for hover interactions
-    const handleProductMouseEnter = (instanceId: string) => {
-        if (hoverTimeoutRef.current) clearTimeout(hoverTimeoutRef.current);
-        if (propertiesButtonTimeoutRef.current) clearTimeout(propertiesButtonTimeoutRef.current);
-
-        hoverTimeoutRef.current = setTimeout(() => {
-            setHoveredInstanceId(instanceId);
-            propertiesButtonTimeoutRef.current = setTimeout(() => {
-                setShowPropertiesButtonId(instanceId);
-            }, 1000); // 1s delay for button after outline
-        }, 1000); // 1s delay for outline
-    };
-
-    const handleProductMouseLeave = () => {
-        if (hoverTimeoutRef.current) clearTimeout(hoverTimeoutRef.current);
-        if (propertiesButtonTimeoutRef.current) clearTimeout(propertiesButtonTimeoutRef.current);
-        setHoveredInstanceId(null);
-        setShowPropertiesButtonId(null);
-    };
-
     const canvasRef = useRef<HTMLDivElement>(null);
-    const activeProductForPlacement = project?.products.find(p => p.id === activeProductId) ?? null;
 
     if (!project) {
         return (
@@ -749,7 +826,7 @@ const App: React.FC = () => {
                      </button>
                  )}
                   {isLoadProjectModalOpen && (
-                    <LoadProjectModal projects={projects} onLoadProject={handleLoadProject} onClose={() => setIsLoadProjectModalOpen(false)} />
+                    <LoadProjectModal projects={projects} onLoadProject={handleLoadProject} onClose={() => setIsLoadProjectModalOpen(false)} onDeleteProject={handleDeleteProject} />
                  )}
             </div>
         );
@@ -801,6 +878,7 @@ const App: React.FC = () => {
                            <div className="w-full h-full flex items-center justify-center overflow-hidden">
                                 <div
                                     ref={canvasRef}
+                                    onClick={(e) => { if (e.target === e.currentTarget) setSelectedInstanceId(null); }}
                                     className="relative shadow-2xl rounded-lg canvas-container"
                                     style={{
                                         aspectRatio: `${project.initialScene.width} / ${project.initialScene.height}`,
@@ -815,40 +893,55 @@ const App: React.FC = () => {
                                         const asset = project.products.find(prod => prod.id === p.productId);
                                         if (!asset) return null;
                                         
-                                        const outlineClass = hoveredInstanceId === p.instanceId ? 'product-outline' : '';
+                                        const isSelected = selectedInstanceId === p.instanceId;
+                                        const isDragging = draggingInstanceId === p.instanceId;
+                                        const wrapperClasses = `product-wrapper absolute cursor-move ${isDragging ? 'dragging' : ''}`;
+                                        
+                                        const aspectRatio = asset.preview.width / asset.preview.height;
+                                        const width = 150 * p.placement.scale;
+                                        const height = width / aspectRatio;
 
                                         return (
                                             <div
                                                 key={p.instanceId}
-                                                onMouseEnter={() => handleProductMouseEnter(p.instanceId)}
-                                                onMouseLeave={handleProductMouseLeave}
+                                                data-instance-id={p.instanceId}
+                                                onClick={() => setSelectedInstanceId(p.instanceId)}
                                                 onMouseDown={(e) => handleStartProductDrag(p.instanceId, e as React.MouseEvent<HTMLDivElement>)}
-                                                className={`absolute cursor-move ${outlineClass}`}
+                                                className={wrapperClasses}
                                                 style={{
                                                     left: `${p.placement.xPercent}%`,
                                                     top: `${p.placement.yPercent}%`,
-                                                    width: `${150 * p.placement.scale}px`,
+                                                    width: `${width}px`,
+                                                    height: `${height}px`,
                                                     transform: `translate(-50%, -50%) rotate(${p.placement.rotation}deg)`,
                                                 }}
                                             >
-                                                <img
-                                                    src={asset.preview.url}
-                                                    alt={asset.name}
-                                                    className="w-full h-full object-contain pointer-events-none"
-                                                    style={{ aspectRatio: `${asset.preview.width}/${asset.preview.height}` }}
-                                                />
-                                                {showPropertiesButtonId === p.instanceId && (
-                                                    <button 
-                                                        onClick={(e) => { e.stopPropagation(); setEditingPropertiesInstanceId(p.instanceId); }}
-                                                        className="absolute -top-3 -right-3 bg-white text-zinc-800 text-xs font-bold px-2 py-1 rounded-full shadow-lg hover:bg-[#003da5] hover:text-white transition-all"
-                                                    >
-                                                        Properties
-                                                    </button>
-                                                )}
+                                                <div className="relative w-full h-full">
+                                                    <img
+                                                        src={asset.preview.url}
+                                                        alt={asset.name}
+                                                        className="product-image w-full h-full object-contain pointer-events-none"
+                                                    />
+                                                    {isSelected && (
+                                                        <>
+                                                            <div className="selection-box"></div>
+                                                            <div className="rotation-handle-wrapper">
+                                                                <div className="rotation-handle-line"></div>
+                                                                <div className="rotation-handle" onMouseDown={(e) => handleStartRotate(p.instanceId, e as React.MouseEvent<HTMLDivElement>)}></div>
+                                                            </div>
+                                                            <div className="resize-handle" onMouseDown={(e) => handleStartResize(p.instanceId, e as React.MouseEvent<HTMLDivElement>)}></div>
+                                                            <button 
+                                                                onClick={(e) => { e.stopPropagation(); setEditingPropertiesInstanceId(p.instanceId); }}
+                                                                className="absolute -top-3 -right-3 bg-white text-zinc-800 text-xs font-bold px-2 py-1 rounded-full shadow-lg hover:bg-[#003da5] hover:text-white transition-all"
+                                                            >
+                                                                Properties
+                                                            </button>
+                                                        </>
+                                                    )}
+                                                </div>
                                             </div>
                                         );
                                     })}
-                                    <PlacementGhost product={activeProductForPlacement} position={null} />
                                 </div>
                             </div>
                             <SuggestionBar suggestions={suggestions} onSuggestionClick={handleSuggestionClick} />
@@ -903,6 +996,7 @@ const App: React.FC = () => {
                     projects={projects}
                     onLoadProject={handleLoadProject}
                     onClose={() => setIsLoadProjectModalOpen(false)}
+                    onDeleteProject={handleDeleteProject}
                 />
              )}
               {productForSelection && (
